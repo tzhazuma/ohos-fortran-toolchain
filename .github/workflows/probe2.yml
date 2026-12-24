@@ -1,0 +1,22 @@
+name: probe2
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/probe2.yml'
+      - 'scripts/probe2_muslcc.sh'
+      - 'scripts/probe2_llvm.sh'
+
+jobs:
+  muslcc:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - run: bash scripts/probe2_muslcc.sh
+  llvm:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - run: bash scripts/probe2_llvm.sh
