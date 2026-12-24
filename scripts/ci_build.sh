@@ -159,7 +159,8 @@ stage_tests() {
   "$OHOS_CXX" -O2 -static-libstdc++ -o "$OUT/fortran_lapack_probe_dyn" \
     "$OBJ/c_main.o" -L"$OUT" -lfortran_lapack_probe -Wl,-rpath,'$ORIGIN'
   "$OHOS_CXX" -O2 -static-libstdc++ -o "$OUT/fortran_lapack_probe_dyn_fortran" \
-    "$OBJ/fortran_main.o" -L"$OUT" -lfortran_lapack_probe -Wl,-rpath,'$ORIGIN'
+    "$OBJ/fortran_main.o" -L"$OUT" -lfortran_lapack_probe -Wl,-rpath,'$ORIGIN' \
+    -Wl,--start-group "${RT_ARRAYS[@]}" -Wl,--end-group -lm -lpthread -ldl
 
   echo "== ELF headers =="
   for f in "$OUT/libfortran_lapack_probe.so" "$OUT/fortran_lapack_probe_static" "$OUT/fortran_lapack_probe_dyn"; do
@@ -194,7 +195,7 @@ stage_tests() {
     --require "probe_solve,probe_f90_features" \
     --json "$OUT/audit_dyn.json" | tee "$OUT/audit_dyn.log"
   echo "== static executable undefined symbols (must be none) =="
-  UND=$(llvm-nm -u "$OUT/fortran_lapack_probe_static" 2>/dev/null || "$NM" -u "$OUT/fortran_lapack_probe_static")
+  UND=$("$NM" -u "$OUT/fortran_lapack_probe_static")
   if [ -n "$UND" ]; then echo "$UND" | head -20; echo "STATIC EXE HAS UNDEFINED SYMBOLS"; exit 1; fi
   echo "static executable: 0 undefined symbols"
   echo "== key symbols =="
