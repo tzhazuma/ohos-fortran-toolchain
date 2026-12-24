@@ -1,0 +1,93 @@
+name: build-fortran-toolchain
+
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: "Publish GitHub Release flang-ohos-musl-v1"
+        type: boolean
+        default: true
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/build-fortran.yml'
+      - 'scripts/**'
+      - 'tests/**'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-fortran-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    env:
+      OHOS_ROOT: ${{ runner.temp }}/ohos
+      WORK: ${{ github.workspace }}/work
+      TAG: flang-ohos-musl-v1
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Cache OHOS 5.0 SDK native NDK
+        id: cache-ohos
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/ohos
+          key: ohos-sdk-5.0.0.71-native-v1
+
+      - name: Stage 1 - OHOS SDK (native NDK)
+        run: bash scripts/ci_build.sh sdk
+
+      - name: Stage 2 - LLVM/Flang 21.1.8 prebuilt + llvm-project sources
+        run: bash scripts/ci_build.sh llvm
+
+      - name: Stage 3 - Build flang-rt runtime for aarch64-linux-ohos
+        run: bash scripts/ci_build.sh flangrt
+
+      - name: Stage 4 - Build OpenBLAS 0.3.34 with LAPACK (Fortran via Flang)
+        run: bash scripts/ci_build.sh openblas
+
+      - name: Stage 5 - Compile Fortran/LAPACK tests, link, run under qemu, symbol audit
+        run: bash scripts/ci_build.sh tests
+
+      - name: Stage 6 - Package release bundle
+        run: bash scripts/ci_build.sh package
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: flang-ohos-musl-v1-dist
+          path: |
+            work/dist/flang-ohos-musl-v1-runtime.tar.zst
+            work/dist/SHA256SUMS.txt
+            work/dist/libfortran_lapack_probe.so
+            work/dist/fortran_lapack_probe_static
+            work/dist/fortran_lapack_probe_dyn
+            work/dist/build-summary.md
+          if-no-files-found: warn
+
+      - name: Publish GitHub Release
+        if: github.event_name == 'workflow_dispatch' && inputs.publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cd work/dist
+          NOTES=build-summary.md
+          [ -f "$NOTES" ] || NOTES=flang-ohos-musl-v1/README.md
+          if gh release view "$TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$TAG" -R "$GITHUB_REPOSITORY" --clobber \
+              flang-ohos-musl-v1-runtime.tar.zst SHA256SUMS.txt \
+              libfortran_lapack_probe.so fortran_lapack_probe_static fortran_lapack_probe_dyn
+          else
+            gh release create "$TAG" -R "$GITHUB_REPOSITORY" \
+              --title "Flang $TAG - Fortran + LAPACK cross-toolchain for OpenHarmony (aarch64-linux-ohos musl)" \
+              --notes-file "$NOTES" \
+              flang-ohos-musl-v1-runtime.tar.zst SHA256SUMS.txt \
+              libfortran_lapack_probe.so fortran_lapack_probe_static fortran_lapack_probe_dyn
+          fi
+          gh release view "$TAG" -R "$GITHUB_REPOSITORY" --json url,assets

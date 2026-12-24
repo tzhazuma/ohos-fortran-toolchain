@@ -1,0 +1,4 @@
+work/
+*.o
+*.mod
+__pycache__/

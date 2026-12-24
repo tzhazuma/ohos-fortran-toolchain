@@ -1,0 +1,111 @@
+#!/usr/bin/env bash
+# ohos-fc - Fortran (and mixed C/C++) compiler driver wrapper for
+# OpenHarmony aarch64 (aarch64-linux-ohos, musl) using host LLVM Flang 21.x.
+#
+# Environment:
+#   OHOS_NATIVE    OpenHarmony SDK native dir (contains llvm/bin and sysroot)
+#   OHOS_FLANG     host flang binary (LLVM 21.1.8 prebuilt, x86_64 Linux)
+#   OHOS_FORT_LIB  dir with libflang_rt.runtime.a (+ libopenblas_lapack.a)
+#   OHOS_CC / OHOS_CXX  optional overrides for the OHOS linker driver
+#
+# Compile-only invocations (-c/-S/-E) are passed straight to flang with
+# --target=aarch64-unknown-linux-ohos. Link invocations compile Fortran sources
+# to PIC objects with flang, compile C/C++ sources with OHOS clang++, and link
+# with OHOS clang++/ld.lld against the OHOS musl sysroot, statically embedding
+# the Flang runtime (+ OpenBLAS if -lopenblas is given) and libc++.
+set -euo pipefail
+
+FLANG_BIN="${OHOS_FLANG:-flang}"
+LIBDIR="${OHOS_FORT_LIB:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../lib" 2>/dev/null && pwd || echo)}"
+TARGET="--target=aarch64-unknown-linux-ohos"
+
+compile_only=0
+for a in "$@"; do
+  case "$a" in
+    -c|-S|-E|-fsyntax-only|--version|-###|--help|-print-resource-dir) compile_only=1 ;;
+  esac
+done
+# -c / -S / -E / --version etc: direct pass-through to flang
+if [ "$compile_only" = 1 ]; then
+  exec "$FLANG_BIN" $TARGET "$@"
+fi
+
+if [ -z "${OHOS_NATIVE:-}" ]; then
+  echo "ohos-fc: OHOS_NATIVE is not set (path to ohos-sdk/12/native)" >&2
+  exit 2
+fi
+OHOS_CXX_BIN="${OHOS_CXX:-$OHOS_NATIVE/llvm/bin/aarch64-unknown-linux-ohos-clang++}"
+OHOS_CC_BIN="${OHOS_CC:-$OHOS_NATIVE/llvm/bin/aarch64-unknown-linux-ohos-clang}"
+
+fort_srcs=(); c_srcs=(); cxx_srcs=(); ld_inputs=(); ld_flags=(); fflags=()
+use_openblas=0; out=""; shared=0; static=0; mode=""
+tmpdir="$(mktemp -d "${TMPDIR:-/tmp}/ohos-fc.XXXXXX")"
+trap 'rm -rf "$tmpdir"' EXIT
+moddir="$tmpdir/mod"; mkdir -p "$moddir"
+
+i=0
+args=("$@")
+while [ $i -lt ${#args[@]} ]; do
+  a="${args[$i]}"
+  case "$a" in
+    -o) i=$((i+1)); out="${args[$i]}" ;;
+    -shared) shared=1; ld_flags+=("-shared") ;;
+    -static) static=1; ld_flags+=("-static") ;;
+    -lopenblas) use_openblas=1 ;;
+    -lflang_rt|--flang-rt)
+      : ;;
+    -l*|-L*|-Wl,*|-Xlinker|-pthread)
+      if [ "$a" = "-Xlinker" ]; then i=$((i+1)); ld_flags+=("-Xlinker" "${args[$i]}"); else ld_flags+=("$a"); fi ;;
+    -J|-module-dir)
+      i=$((i+1)); moddir="${args[$i]}"; mkdir -p "$moddir"; fflags+=("-J" "$moddir") ;;
+    -I|-isystem|-include)
+      i=$((i+1)); fflags+=("$a" "${args[$i]}") ;;
+    -fPIC|-fpic|-fPIE|-fpie|-ffree-form|-ffixed-form|-ffixed-line-length-*|-ffree-line-length-*|-fdefault-real-8|-fdefault-double-8|-fdefault-integer-8|-frecursive|-fopenmp|-fno-*|-fcheck=*|-fconvert=*|-finit=*|-fmax-stack-var-size=*|-fstack-arrays|-fbackslash|-fimplicit-none|-fcoarray=*)
+      fflags+=("$a") ;;
+    -O*|-g*|-std=*|-pedantic*|-Wall|-Wextra|-W*|-D*|-U*) fflags+=("$a") ;;
+    *.f|*.F|*.for|*.FOR|*.f77|*.F77|*.f90|*.F90|*.f95|*.F95|*.f03|*.f08|*.f18)
+      fort_srcs+=("$a") ;;
+    *.c) c_srcs+=("$a") ;;
+    *.C|*.cc|*.cpp|*.cxx|*.c++|*.CPP) cxx_srcs+=("$a") ;;
+    *) ld_inputs+=("$a") ;;
+  esac
+  i=$((i+1))
+done
+
+objs=()
+for s in "${fort_srcs[@]}"; do
+  b="$(basename "$s")"; o="$tmpdir/${b%.*}.f.o"
+  "$FLANG_BIN" $TARGET -fPIC -c "$s" -o "$o" -J "$moddir" -I "$moddir" "${fflags[@]}"
+  objs+=("$o")
+done
+for s in "${c_srcs[@]}"; do
+  b="$(basename "$s")"; o="$tmpdir/${b%.*}.c.o"
+  "$OHOS_CC_BIN" -fPIC -c "$s" -o "$o" "${fflags[@]}"
+  objs+=("$o")
+done
+for s in "${cxx_srcs[@]}"; do
+  b="$(basename "$s")"; o="$tmpdir/${b%.*}.cpp.o"
+  "$OHOS_CXX_BIN" -fPIC -c "$s" -o "$o" "${fflags[@]}"
+  objs+=("$o")
+done
+
+if [ -z "$LIBDIR" ] || [ ! -d "$LIBDIR" ]; then
+  echo "ohos-fc: OHOS_FORT_LIB is not set / not a directory" >&2; exit 2
+fi
+rt_libs=()
+while IFS= read -r f; do rt_libs+=("$f"); done < <(find "$LIBDIR" -maxdepth 1 -name 'libflang_rt*.a' | sort)
+if [ ${#rt_libs[@]} -eq 0 ]; then echo "ohos-fc: no libflang_rt*.a found in $LIBDIR" >&2; exit 2; fi
+group=("${rt_libs[@]}")
+if [ "$use_openblas" = 1 ]; then
+  ob="$(find "$LIBDIR" -maxdepth 1 -name 'libopenblas*.a' | head -1)"
+  if [ -z "$ob" ]; then echo "ohos-fc: -lopenblas requested but no libopenblas*.a in $LIBDIR" >&2; exit 2; fi
+  group+=("$ob")
+fi
+
+link_extra=()
+if [ "$static" = 0 ]; then link_extra+=("-static-libstdc++"); fi
+out_args=(); [ -n "$out" ] && out_args=("-o" "$out")
+
+exec "$OHOS_CXX_BIN" "${ld_flags[@]}" "${out_args[@]}" "${objs[@]}" "${ld_inputs[@]}" \
+  -Wl,--start-group "${group[@]}" -Wl,--end-group \
+  -Wl,--exclude-libs,ALL -lm -lpthread -ldl "${link_extra[@]}"
