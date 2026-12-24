@@ -1,0 +1,14 @@
+name: probe3
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/probe3.yml'
+      - 'scripts/probe3_flang_cross.sh'
+jobs:
+  probe3:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - run: bash scripts/probe3_flang_cross.sh
