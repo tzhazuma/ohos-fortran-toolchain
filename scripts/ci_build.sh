@@ -37,7 +37,8 @@ stage_llvm() {
   fi
   if [ ! -d "$LLVM_SRC/flang-rt" ]; then
     curl -fsSL --retry 3 --connect-timeout 20 --max-time 600 -o src.tar.xz "$SRC_URL"
-    echo "llvm-project src sha256: $(sha256sum src.tar.xz | cut -d' ' -f1)"
+    sha256sum src.tar.xz | cut -d' ' -f1 | tee "$WORK/llvm-project-src.sha256"
+    echo "llvm-project src sha256: $(cat "$WORK/llvm-project-src.sha256")"
     P="llvm-project-${LLVM_VER}.src"
     tar -xf src.tar.xz --wildcards \
       "$P/cmake/*" \
@@ -103,7 +104,8 @@ stage_openblas() {
   cd "$WORK/openblas"
   if [ ! -d "$OPENBLAS_DIR" ]; then
     curl -fsSL --retry 3 --connect-timeout 20 --max-time 300 -o ob.tar.gz "$OPENBLAS_URL"
-    echo "OpenBLAS tarball sha256: $(sha256sum ob.tar.gz | cut -d' ' -f1)"
+    sha256sum ob.tar.gz | cut -d' ' -f1 | tee "$WORK/openblas-tarball.sha256"
+    echo "OpenBLAS tarball sha256: $(cat "$WORK/openblas-tarball.sha256")"
     tar -xzf ob.tar.gz
     rm -f ob.tar.gz
   fi
@@ -127,7 +129,7 @@ stage_openblas() {
 stage_tests() {
   cd "$ROOT"
   rm -rf "$OBJ"; mkdir -p "$OBJ/mod"
-  OBJA=$(find "$OPENBLAS_DIR" -maxdepth 2 -name 'libopenblas*.a' | head -1)
+  OBJA=$(find "$OPENBLAS_DIR" -maxdepth 2 -name 'libopenblas*.a' -printf '%s %p\n' | sort -nr | head -1 | cut -d' ' -f2-)
   test -n "$OBJA"
   mapfile -t RT_ARRAYS < <(find "$FLANG_RT_BUILD" -name '*.a' | sort)
   echo "OpenBLAS archive: $OBJA"
@@ -163,22 +165,45 @@ stage_tests() {
     -Wl,--start-group "${RT_ARRAYS[@]}" -Wl,--end-group -lm -lpthread -ldl
 
   echo "== ELF headers =="
-  for f in "$OUT/libfortran_lapack_probe.so" "$OUT/fortran_lapack_probe_static" "$OUT/fortran_lapack_probe_dyn"; do
-    echo "--- $f"
-    file "$f"
-    readelf -h "$f" | grep -E "Class:|Type:|Machine:"
-    readelf -d "$f" 2>/dev/null | grep -E "NEEDED|SONAME|RPATH|RUNPATH" || true
-    readelf -l "$f" 2>/dev/null | grep -E "Requesting program interpreter" || true
-  done
+  {
+    for f in "$OUT/libfortran_lapack_probe.so" "$OUT/fortran_lapack_probe_static" "$OUT/fortran_lapack_probe_dyn" "$OUT/fortran_lapack_probe_dyn_fortran"; do
+      echo "--- $(basename "$f")"
+      file "$f"
+      readelf -h "$f" | grep -E "Class:|Type:|Machine:"
+      readelf -d "$f" 2>/dev/null | grep -E "NEEDED|SONAME|RPATH|RUNPATH" || true
+      readelf -l "$f" 2>/dev/null | grep -E "Requesting program interpreter" || true
+    done
+    echo "--- OpenBLAS archive member dgesv.o"
+    TD=$(mktemp -d); ( cd "$TD" && ar x "$OBJA" dgesv.o && file dgesv.o && readelf -h dgesv.o | grep -E "Class:|Type:|Machine:" ); rm -rf "$TD"
+    echo "--- flang runtime archive member"
+    TD=$(mktemp -d); ( cd "$TD" && m=$(ar t "${RT_ARRAYS[0]}" | head -1) && ar x "${RT_ARRAYS[0]}" "$m" && file "$m" && readelf -h "$m" | grep -E "Machine:|Class:" ); rm -rf "$TD"
+  } | tee "$OUT/elf-report.txt"
 
-  echo "== runtime test under qemu-aarch64-static =="
-  if ! command -v qemu-aarch64-static >/dev/null 2>&1; then
-    sudo apt-get update -qq && sudo apt-get install -y -qq qemu-user-static
+  echo "== runtime test under qemu-aarch64 =="
+  if ! command -v qemu-aarch64-static >/dev/null 2>&1 && ! command -v qemu-aarch64 >/dev/null 2>&1; then
+    sudo apt-get update -qq || true
+    sudo apt-get install -y -qq qemu-user || sudo apt-get install -y -qq qemu-user-static || true
   fi
+  if command -v qemu-aarch64-static >/dev/null 2>&1; then
+    QEMU_BIN=qemu-aarch64-static
+  elif command -v qemu-aarch64 >/dev/null 2>&1; then
+    QEMU_BIN=qemu-aarch64
+  else
+    echo "installing static qemu from multiarch/qemu-user-static release"
+    curl -fsSL --retry 3 --connect-timeout 20 --max-time 180 -o "$BIN/qemu-aarch64-static" \
+      https://github.com/multiarch/qemu-user-static/releases/download/v7.2.0-1/qemu-aarch64-static
+    chmod +x "$BIN/qemu-aarch64-static"
+    QEMU_BIN="$BIN/qemu-aarch64-static"
+  fi
+  echo "qemu binary: $QEMU_BIN"
+  # Expose as qemu-aarch64-static on PATH for build-test-with-wrapper.sh as well.
+  ln -sf "$(command -v "$QEMU_BIN")" "$BIN/qemu-aarch64-static"
+  export PATH="$BIN:$PATH"
   set +e
-  qemu-aarch64-static "$OUT/fortran_lapack_probe_static" | tee "$OUT/qemu_static_run.log"
-  QRC=${PIPESTATUS[0]}
+  qemu-aarch64-static "$OUT/fortran_lapack_probe_static" > "$OUT/qemu_static_run.log" 2>&1
+  QRC=$?
   set -e
+  cat "$OUT/qemu_static_run.log"
   echo "qemu static exit code: $QRC"
   if [ "$QRC" -ne 0 ]; then echo "STATIC RUNTIME TEST FAILED"; exit 1; fi
   grep -q "PROBE_OK" "$OUT/qemu_static_run.log"
@@ -212,7 +237,7 @@ stage_tests() {
 stage_package() {
   PKG="$DIST/$PKGNAME"
   rm -rf "$PKG"; mkdir -p "$PKG"/{bin,lib,include,tests,licenses,logs}
-  OBJA=$(find "$OPENBLAS_DIR" -maxdepth 2 -name 'libopenblas*.a' | head -1)
+  OBJA=$(find "$OPENBLAS_DIR" -maxdepth 2 -name 'libopenblas*.a' -printf '%s %p\n' | sort -nr | head -1 | cut -d' ' -f2-)
   cp "$OBJA" "$PKG/lib/libopenblas_lapack.a"
   for a in $(find "$FLANG_RT_BUILD" -name '*.a' | sort); do cp "$a" "$PKG/lib/"; done
   cp "$OHOS_SYSROOT/usr/include/flang/ISO_Fortran_binding.h" "$PKG/include/" 2>/dev/null || true
@@ -250,6 +275,54 @@ Usage (after extracting this bundle and downloading LLVM 21.1.8 + OHOS SDK):
 See the repository README for exact flags and verified symbol-audit results.
 EOF
   cp "$PKG/README.txt" "$PKG/README.md"
+
+  # Human-readable build summary used as the GitHub Release notes.
+  {
+    echo "# flang-ohos-musl-v1 - Fortran + LAPACK cross-toolchain for OpenHarmony (aarch64-linux-ohos / musl)"
+    echo
+    echo "Built by GitHub Actions run ${GITHUB_SERVER_URL:-https://github.com}/${GITHUB_REPOSITORY:-tzhazuma/ohos-fortran-toolchain}/actions/runs/${GITHUB_RUN_ID:-0}"
+    echo
+    echo "## Components"
+    echo
+    echo "- Host Fortran compiler: LLVM/Flang ${LLVM_VER} official prebuilt, \`LLVM-${LLVM_VER}-Linux-X64.tar.xz\`"
+    echo "  - URL: ${LLVM_URL}"
+    echo "  - sha256: ${LLVM_SHA256}"
+    echo "  - flang target: \`--target=aarch64-unknown-linux-ohos\`"
+    echo "- llvm-project ${LLVM_VER} sources (for flang-rt runtime): \`llvm-project-${LLVM_VER}.src.tar.xz\`"
+    echo "  - URL: ${SRC_URL}"
+    echo "  - sha256: $(cat "$WORK/llvm-project-src.sha256" 2>/dev/null || echo n/a)"
+    echo "- Flang runtime: flang-rt cross-built for aarch64-linux-ohos with OpenHarmony 5.0 NDK clang 15.0.4 + OHOS libc++ (static): \`libflang_rt.runtime.a\`"
+    echo "- BLAS/LAPACK: OpenBLAS ${OPENBLAS_VER}, \`CROSS=1 TARGET=ARMV8 NO_FORTRAN=0 NO_SHARED=1\`, LAPACK compiled with Flang ${LLVM_VER}"
+    echo "  - URL: ${OPENBLAS_URL}"
+    echo "  - sha256: $(cat "$WORK/openblas-tarball.sha256" 2>/dev/null || echo n/a)"
+    echo "- Linker: OpenHarmony 5.0.0.71 (API 12) NDK ld.lld 15.0.4 + OHOS musl sysroot"
+    echo "- OHOS SDK archive sha256 (from setup_ohos_toolchain.py): f06a2a8ae38a3cf01c583557f5a4bb1e6e3626df975599aa71f4a59e9af70ecc"
+    echo
+    echo "## ELF verification (\`readelf\`)"
+    echo '```'
+    cat "$OUT/elf-report.txt" 2>/dev/null || true
+    echo '```'
+    echo
+    echo "## Runtime test on AArch64 under qemu-user (\`fortran_lapack_probe_static\`)"
+    echo '```'
+    cat "$OUT/qemu_static_run.log" 2>/dev/null || true
+    echo '```'
+    echo
+    echo "## Undefined-symbol audit against OHOS sysroot \`libc.so\`"
+    echo '```'
+    cat "$OUT/audit_so.log" 2>/dev/null || true
+    echo '```'
+    echo
+    echo "## Wrapper (\`scripts/ohos-fc\`) self-test"
+    echo '```'
+    cat "$OUT"/wrapper/wrapper_static_run.log 2>/dev/null || true
+    echo '```'
+    echo
+    echo "## Symbols defined in \`libfortran_lapack_probe.so\`"
+    echo '```'
+    "$OHOS_LLVM/llvm-nm" -D --defined-only "$OUT/libfortran_lapack_probe.so" | grep -E " (T|t) (probe_solve|probe_f90_features|dgesv_|dgetrf_|dgetrs_|dgesv|dgetrf)" | head -20 || true
+    echo '```'
+  } > "$DIST/build-summary.md"
 
   cd "$DIST"
   tar --zstd -cf "$PKGNAME-runtime.tar.zst" "$PKGNAME"

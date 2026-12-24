@@ -4,7 +4,7 @@ set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$HERE/common.sh"
 WOUT="$OUT/wrapper"; rm -rf "$WOUT"; mkdir -p "$WOUT/flib"
-OBJA=$(find "$OPENBLAS_DIR" -maxdepth 2 -name 'libopenblas*.a' | head -1)
+OBJA=$(find "$OPENBLAS_DIR" -maxdepth 2 -name 'libopenblas*.a' -printf '%s %p\n' | sort -nr | head -1 | cut -d' ' -f2-)
 cp "$OBJA" "$WOUT/flib/libopenblas_lapack.a"
 for a in $(find "$FLANG_RT_BUILD" -name '*.a' | sort); do cp "$a" "$WOUT/flib/"; done
 
