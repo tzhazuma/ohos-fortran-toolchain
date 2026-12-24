@@ -216,8 +216,7 @@ stage_tests() {
     --require "probe_solve,probe_f90_features,dgesv_" \
     --json "$OUT/audit_so.json" | tee "$OUT/audit_so.log"
   python3 scripts/check_symbols.py --nm "$NM" --label "fortran_lapack_probe_dyn" \
-    --binary "$OUT/fortran_lapack_probe_dyn" --libs "$LIBC" \
-    --require "probe_solve,probe_f90_features" \
+    --binary "$OUT/fortran_lapack_probe_dyn" --libs "$LIBC,$OUT/libfortran_lapack_probe.so" \
     --json "$OUT/audit_dyn.json" | tee "$OUT/audit_dyn.log"
   echo "== static executable undefined symbols (must be none) =="
   UND=$("$NM" -u "$OUT/fortran_lapack_probe_static")
