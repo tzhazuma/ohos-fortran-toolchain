@@ -35,7 +35,6 @@ stage_llvm() {
       "LLVM-${LLVM_VER}-Linux-X64/bin/clang*" \
       "LLVM-${LLVM_VER}-Linux-X64/bin/llvm-*" \
       "LLVM-${LLVM_VER}-Linux-X64/bin/bbc" \
-      "LLVM-${LLVM_VER}-Linux-X64/bin/not" \
       "LLVM-${LLVM_VER}-Linux-X64/bin/lld" \
       "LLVM-${LLVM_VER}-Linux-X64/bin/ld.lld" \
       "LLVM-${LLVM_VER}-Linux-X64/lib/libLLVM*" \
