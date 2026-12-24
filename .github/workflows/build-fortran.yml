@@ -26,7 +26,6 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 150
     env:
-      OHOS_ROOT: ${{ runner.temp }}/ohos
       WORK: ${{ github.workspace }}/work
       TAG: flang-ohos-musl-v1
     steps:
