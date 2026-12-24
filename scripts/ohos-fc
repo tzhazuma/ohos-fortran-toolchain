@@ -25,8 +25,18 @@ for a in "$@"; do
     -c|-S|-E|-fsyntax-only|--version|-###|--help|-print-resource-dir) compile_only=1 ;;
   esac
 done
-# -c / -S / -E / --version etc: direct pass-through to flang
+# -c / -S / -E / --version etc: direct pass-through to flang (create -J module dirs first)
 if [ "$compile_only" = 1 ]; then
+  _args=("$@"); _i=0
+  while [ $_i -lt ${#_args[@]} ]; do
+    _a="${_args[$_i]}"
+    case "$_a" in
+      -J|-module-dir) _i=$((_i+1)); mkdir -p "${_args[$_i]}" 2>/dev/null || true ;;
+      -J*) mkdir -p "${_a#-J}" 2>/dev/null || true ;;
+      -module-dir=*) mkdir -p "${_a#-module-dir=}" 2>/dev/null || true ;;
+    esac
+    _i=$((_i+1))
+  done
   exec "$FLANG_BIN" $TARGET "$@"
 fi
 

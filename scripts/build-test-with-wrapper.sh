@@ -16,13 +16,14 @@ OHOS_FC="$ROOT/scripts/ohos-fc"
 chmod +x "$OHOS_FC"
 
 echo "-- wrapper: compile-only Fortran 90 (module .mod output) --"
+mkdir -p "$WOUT/mod"
 "$OHOS_FC" -O2 -fPIC -J "$WOUT/mod" -I "$WOUT/mod" -c "$ROOT/tests/f90_module.f90" -o "$WOUT/f90_module.o"
 ls -la "$WOUT/mod"
 
 echo "-- wrapper: link static executable with -lopenblas (Fortran 90 main + F77 + LAPACK) --"
 "$OHOS_FC" -O2 -static -lopenblas -I "$WOUT/mod" \
   -o "$WOUT/wrapper_static" \
-  "$ROOT/tests/fortran_main.f90" "$ROOT/tests/f90_module.f90" "$ROOT/tests/f77_lapack.f"
+  "$ROOT/tests/f90_module.f90" "$ROOT/tests/fortran_main.f90" "$ROOT/tests/f77_lapack.f"
 file "$WOUT/wrapper_static"
 readelf -h "$WOUT/wrapper_static" | grep -E "Class:|Type:|Machine:"
 echo "-- wrapper static exe under qemu-aarch64-static --"
