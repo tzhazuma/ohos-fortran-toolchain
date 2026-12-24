@@ -218,10 +218,14 @@ stage_tests() {
   python3 scripts/check_symbols.py --nm "$NM" --label "fortran_lapack_probe_dyn" \
     --binary "$OUT/fortran_lapack_probe_dyn" --libs "$LIBC,$OUT/libfortran_lapack_probe.so" \
     --json "$OUT/audit_dyn.json" | tee "$OUT/audit_dyn.log"
-  echo "== static executable undefined symbols (must be none) =="
-  UND=$("$NM" -u "$OUT/fortran_lapack_probe_static")
-  if [ -n "$UND" ]; then echo "$UND" | head -20; echo "STATIC EXE HAS UNDEFINED SYMBOLS"; exit 1; fi
-  echo "static executable: 0 undefined symbols"
+  echo "== static executable undefined symbols (non-weak must be none) =="
+  # Static executables may legitimately carry weak undefined symbols resolved to 0
+  # (libunwind/libc++abi EH registration) and the linker-defined _DYNAMIC symbol.
+  STATIC_UND=$("$NM" -u "$OUT/fortran_lapack_probe_static")
+  echo "$STATIC_UND" | head -20
+  UND=$(echo "$STATIC_UND" | awk '$1=="U" && $2!="_DYNAMIC" {print $2}')
+  if [ -n "$UND" ]; then echo "STATIC EXE HAS UNDEFINED SYMBOLS:"; echo "$UND" | head -20; exit 1; fi
+  echo "static executable: 0 non-weak undefined symbols (weak=$(echo "$STATIC_UND" | awk '$1=="w"' | wc -l))"
   echo "== key symbols =="
   "$NM" -D --defined-only "$OUT/libfortran_lapack_probe.so" | grep -E " (T|t) (probe_solve|probe_f90_features|dgesv_|dgetrf_|dgetrs_)$" | head -10
 
