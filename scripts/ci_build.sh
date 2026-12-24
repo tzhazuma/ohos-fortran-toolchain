@@ -30,20 +30,9 @@ stage_llvm() {
   if [ ! -x "$FLANG" ]; then
     curl -fsSL --retry 3 --connect-timeout 20 --max-time 900 -o "$LLVM_TARBALL" "$LLVM_URL"
     echo "$LLVM_SHA256  $LLVM_TARBALL" | sha256sum -c -
-    tar -xf "$LLVM_TARBALL" --wildcards \
-      "LLVM-${LLVM_VER}-Linux-X64/bin/flang*" \
-      "LLVM-${LLVM_VER}-Linux-X64/bin/clang*" \
-      "LLVM-${LLVM_VER}-Linux-X64/bin/llvm-*" \
-      "LLVM-${LLVM_VER}-Linux-X64/bin/bbc" \
-      "LLVM-${LLVM_VER}-Linux-X64/bin/lld" \
-      "LLVM-${LLVM_VER}-Linux-X64/bin/ld.lld" \
-      "LLVM-${LLVM_VER}-Linux-X64/lib/libLLVM*" \
-      "LLVM-${LLVM_VER}-Linux-X64/lib/libMLIR*" \
-      "LLVM-${LLVM_VER}-Linux-X64/lib/libFortran*" \
-      "LLVM-${LLVM_VER}-Linux-X64/lib/libflang*" \
-      "LLVM-${LLVM_VER}-Linux-X64/lib/clang/*" \
-      "LLVM-${LLVM_VER}-Linux-X64/include/*" \
-      "LLVM-${LLVM_VER}-Linux-X64/lib/cmake/*"
+    # Full extraction: LLVMExports.cmake validates every imported target file
+    # (libLTO, libLLVM, clang resource dir, cmake configs, headers...).
+    tar -xf "$LLVM_TARBALL"
     rm -f "$LLVM_TARBALL"
   fi
   if [ ! -d "$LLVM_SRC/flang-rt" ]; then
