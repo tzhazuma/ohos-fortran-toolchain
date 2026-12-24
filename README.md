@@ -4,7 +4,9 @@ A reproducible cross-compilation toolchain for **Fortran → OpenHarmony (`aarch
 
 It compiles Fortran 77/90/95 source with LLVM **Flang 21.1.8** (host x86_64), embeds a cross-built **flang-rt** runtime for `aarch64-linux-ohos`, links with the OpenHarmony 5.0 NDK **ld.lld / clang 15** against the OHOS musl sysroot, and was validated by cross-building **OpenBLAS 0.3.34 with LAPACK enabled** (netlib LAPACK compiled by Flang) and running a real LAPACK `DGESV` 4×4 solve on AArch64 under `qemu-user`.
 
-Release: [`flang-ohos-musl-v1`](../../releases/tag/flang-ohos-musl-v1) — runtime bundle + probe `.so`/executables + `SHA256SUMS.txt` + full build/test summary.
+Release: [`flang-ohos-musl-v1`](https://github.com/tzhazuma/ohos-fortran-toolchain/releases/tag/flang-ohos-musl-v1) — runtime bundle + probe `.so`/executables + `SHA256SUMS.txt` + full build/test summary (release notes = the CI-generated `build-summary.md`).
+
+Verified CI runs: build+tests [run 51527446749](https://github.com/tzhazuma/ohos-fortran-toolchain/actions/runs/51527446749) (push, success, 8m0s); publish [run 51529668701](https://github.com/tzhazuma/ohos-fortran-toolchain/actions/runs/51529668701) (`workflow_dispatch`, success, created the release).
 
 ---
 
@@ -130,7 +132,7 @@ Artifacts built (all **ELF64, AArch64**):
 
 | Artifact | Type | NEEDED | Notes |
 |---|---|---|---|
-| `libfortran_lapack_probe.so` | DYN shared object | `libc.so` only | Static libc++ + static flang-rt + OpenBLAS LAPACK embedded; `-Wl,-z,defs` link (no unresolved symbols at link time). Exports `probe_solve`, `probe_f90_features`, `dgesv_`, `dgetrf_`, `dgetrs_`. |
+| `libfortran_lapack_probe.so` | DYN shared object | `libc.so` only | Static libc++ + static flang-rt + OpenBLAS LAPACK embedded; `-Wl,-z,defs` link (no unresolved symbols at link time). Dynamically exports `probe_solve` and `probe_f90_features` (plus module symbols `_QMohos_probe_modPcheck_pi`, `_QMohos_probe_modPresidual_norm2`). The LAPACK entry point `dgesv_` is linked in from `libopenblas_lapack.a` as a **local/hidden** symbol (`t`, 316 B) because of `-Wl,--exclude-libs,ALL`; it is present and called by `probe_solve`, not exported for external `-ldgesv`. |
 | `fortran_lapack_probe_static` | EXEC static | — | Fully static; **executed under qemu-user on the AArch64 instruction set**. |
 | `fortran_lapack_probe_dyn` | PIE executable | `libfortran_lapack_probe.so`, `libc.so` | Interpreter `/lib/ld-musl-aarch64.so.1`, RUNPATH `$ORIGIN` (same as OHOS NDK C binaries). |
 | `fortran_lapack_probe_dyn_fortran` | PIE executable | `libfortran_lapack_probe.so`, `libc.so` | Same, with a Fortran main program. |
@@ -147,7 +149,11 @@ PROBE_OK
 
 ### Undefined-symbol audit against OHOS sysroot
 
-`libfortran_lapack_probe.so` has 22 distinct undefined dynamic symbols: **19 resolve in the OHOS sysroot `libc.so`** (`malloc`, `free`, `memcpy`, `snprintf`, `pthread_*`, `dlopen`, `dl_iterate_phdr`, `__cxa_atexit`, `__errno_location`, `sinl`/`acosl`…, all present), **3 are weak** (`__at_fini`, `__deregister_frame_info`, `__register_frame_info`, emitted by static libunwind/libc++abi; allowed to be unresolved per ELF semantics), and **0 are missing**, with **0 glibc-only symbols** (`__isoc99_*`, `__libc_*`, `_dl_*`). Full JSON is attached in the release `build-summary.md` / `logs/`.
+`libfortran_lapack_probe.so` has 22 distinct undefined dynamic symbols: **19 resolve in the OHOS sysroot `libc.so`** (`malloc`, `free`, `memcpy`, `snprintf`, `pthread_*`, `dlopen`, `dl_iterate_phdr`, `__cxa_atexit`, `__errno_location`, `sinl`/`acosl`…, all present), **3 are weak** (`__at_fini`, `__deregister_frame_info`, `__register_frame_info`, emitted by static libunwind/libc++abi; allowed to be unresolved per ELF semantics), and **0 are missing**, with **0 glibc-only symbols** (`__isoc99_*`, `__libc_*`, `_dl_*`).
+
+`fortran_lapack_probe_dyn` has 9 distinct undefined symbols: **6 resolve** in OHOS `libc.so` + its `libfortran_lapack_probe.so` dependency (`probe_solve`, `probe_f90_features`, `printf`, `__libc_start_main`, …), the same **3 weak** symbols are unresolved, **0 missing**.
+
+Both audits were re-run locally against the local OHOS 5.0 NDK sysroot `libc.so` after downloading the published release assets: `AUDIT OK` for both. Full JSON is in the release `build-summary.md` and in `logs/audit_so.log` / `logs/audit_dyn.log` inside the runtime bundle. The static executable has **0 non-weak undefined symbols** (6 weak + linker-defined `_DYNAMIC`).
 
 ---
 
@@ -177,14 +183,27 @@ PROBE_OK
 
 ## Release assets
 
-See [`SHA256SUMS.txt`](../../releases/download/flang-ohos-musl-v1/SHA256SUMS.txt) on the `flang-ohos-musl-v1` release. Assets:
+Release: <https://github.com/tzhazuma/ohos-fortran-toolchain/releases/tag/flang-ohos-musl-v1>
 
-* `flang-ohos-musl-v1-runtime.tar.zst` — `bin/ohos-fc`, `bin/check_symbols.py`, `lib/libflang_rt.runtime.a`, `lib/libopenblas_lapack.a`, `include/ISO_Fortran_binding.h`, probe tests and logs.
-* `libfortran_lapack_probe.so` — AArch64 shared library (Fortran 77 + Fortran 90 modules + LAPACK `dgesv_`).
-* `fortran_lapack_probe_static` — fully static AArch64 executable tested under qemu-user.
-* `fortran_lapack_probe_dyn` — OHOS-style PIE executable (NEEDED `libfortran_lapack_probe.so` + `libc.so`).
-* `SHA256SUMS.txt`
-* Release notes = `build-summary.md` (generated by the CI job with the exact ELF/audit/qemu evidence).
+| Asset | Size (bytes) | sha256 |
+|---|---:|---|
+| `flang-ohos-musl-v1-runtime.tar.zst` | 2,784,797 | `47a36a107f8d83a82041ad0ef3792c347a5695c5d49327b9dc9621d76de72635` |
+| `libfortran_lapack_probe.so` | 59,600 | `76c85497c433c5a5dd58f876037dfec786043296d9b6be04a585317a64ef80a0` |
+| `fortran_lapack_probe_static` | 2,170,752 | `f96a7b8e506cebd77dfd16b85f86eaba17b4ba73a8ae77e4d1a6c5e6cc14e812` |
+| `fortran_lapack_probe_dyn` | 14,632 | `eb1ad4a0dd618a1af2242d20b36bf28fe5a61a2210eac0a7c1bf020619d2033a` |
+| `SHA256SUMS.txt` | 385 | `39296d88d5f6c907f714fc404d0d0d4effbb7ebd42c88f8ff35e4c00af7d3cee` |
+
+Sizes above are the GitHub Release asset sizes; sha256 values match `SHA256SUMS.txt` and the GitHub API asset digests. The `.tar.zst` bundles:
+
+* `bin/ohos-fc`, `bin/ohos-fc-wrapper` (sets `OHOS_FORT_LIB=../lib`), `bin/check_symbols.py`, `bin/build-test-with-wrapper.sh`
+* `lib/libflang_rt.runtime.a` (21,536,560 B, cross-built flang-rt runtime)
+* `lib/libopenblas_lapack.a` (4,453,660 B; OpenBLAS 0.3.34 ARMV8 with LAPACK)
+* `lib/libc.so.ohos-stub` (copy of the OHOS sysroot `libc.so` linker stub, for offline symbol audits)
+* `include/ISO_Fortran_binding.h`, `tests/` (sources + built binaries), `logs/` (`qemu_static_run.log`, `audit_so.log`, `audit_dyn.log`, `flangrt-build.log`, `openblas-make.log`)
+
+Note: the `.tar.zst` is not bit-reproducible across CI runs (it embeds build logs with timestamps and the run id); the sha256 above is for the published release asset and is what its `SHA256SUMS.txt` lists. The prebuilt binaries (`.so`, executables) are deterministic.
+
+`fortran_lapack_probe_dyn` is an OHOS-style PIE executable (NEEDED `libfortran_lapack_probe.so` + `libc.so`, interpreter `/lib/ld-musl-aarch64.so.1`, RUNPATH `$ORIGIN`), verified structurally + symbol audit; `fortran_lapack_probe_static` is the fully static build actually executed under qemu-user (release notes contain the exact `readelf`, audit JSON, wrapper self-test, and qemu output).
 
 ## Repository layout
 
